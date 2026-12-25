@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="fi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Osmo – moottoripyöräreissut</title>
+<meta name="description" content="Osmo on moottoripyöräreissujen kuva- ja videopäiväkirja. Maailmankartta näyttää käydyt maat ja kuvien paikat, ja galleria ryhmittelee kuvat ja videot reissuittain. Matkakartta, kuvagalleria, travel map photo diary.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;900&display=swap">
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);--bg:#e9edea;--ink:#14232b;--sea:#c5d9df;--land:#fafaf6;--line:#8fa3a8;--done:#e8b400;--dot:#c8102e}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#10202a;--ink:#eaf0ee;--sea:#08141c;--land:#2b3e49;--line:#10202a;--done:#c99700;--dot:#ff6a5c}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#10202a;--ink:#eaf0ee;--sea:#08141c;--land:#2b3e49;--line:#10202a;--done:#c99700;--dot:#ff6a5c}
+*{box-sizing:inherit}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Overpass,system-ui,sans-serif}
+main{max-width:1100px;margin:auto;padding:20px 16px}
+header{display:flex;gap:20px;align-items:center;flex-wrap:wrap}
+header p{margin:0;font-weight:600}
+h1{margin:3px;background:#1f4e9b;color:#fff;font-size:3rem;font-weight:900;line-height:1;padding:14px 26px 8px;border-radius:12px;border:3px solid #fff;box-shadow:0 0 0 3px #1f4e9b}
+#map{height:min(62vh,560px);background:var(--sea);border-radius:8px;margin-top:18px}
+.jvm-container{position:relative;overflow:hidden;width:100%;touch-action:none}
+.jvm-region{fill:var(--land);stroke:var(--line);stroke-width:.4}
+.jvm-region.kayty{fill:var(--done);cursor:pointer}
+.jvm-marker{fill:var(--dot);stroke:#fff;cursor:pointer}
+.jvm-tooltip{position:absolute;top:0;left:0;display:none;background:#14232b;color:#fff;padding:4px;border-radius:4px;pointer-events:none}
+.jvm-tooltip.active{display:block}
+.jvm-zoom-btn{position:absolute;left:10px;width:30px;height:30px;display:grid;place-items:center;background:#1f4e9b;color:#fff;border-radius:4px;cursor:pointer}
+.jvm-zoomin{top:10px}.jvm-zoomout{top:46px}
+input,button,.btn{font:inherit;padding:8px 12px;border-radius:6px;border:1px solid var(--line);background:var(--land);color:var(--ink)}
+button,.btn{cursor:pointer;font-weight:600}
+button[aria-pressed=true]{background:var(--done);color:#14232b}
+h2{margin:28px 0 8px}
+.bar{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:24px}
+.bar h2{margin:0}
+.folders{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px}
+.folders button{padding:0 0 8px;overflow:hidden;text-align:left;display:flex;flex-direction:column}
+.folders img,.folders video,.folders span.ph{width:100%;aspect-ratio:16/10;object-fit:cover;display:block;background:var(--sea);margin-bottom:6px}
+.folders b,.folders small{padding:0 10px}
+.folders small{font-weight:400;opacity:.8}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px}
+.grid button{padding:0;border:0;aspect-ratio:4/3;overflow:hidden}
+.grid img,.grid video{width:100%;height:100%;object-fit:cover;display:block}
+.grid button.v{position:relative}
+.grid button.v::after{content:'▶ Video';position:absolute;left:6px;bottom:6px;background:#000b;color:#fff;border-radius:4px;padding:1px 8px;font-size:.8rem}
+dialog{border:0;border-radius:8px;padding:10px;background:#000;color:#fff;max-width:96vw}
+dialog::backdrop{background:#000c}
+#view{display:grid;place-items:center;min-width:min(80vw,320px);min-height:200px}
+#view img,#view video{max-width:100%;max-height:75vh}
+#view a{color:#9cc3ff}
+dialog nav{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;align-items:center}
+#cap{flex:1}
+</style>
+</head>
+<body>
+<main>
+<header><h1>Osmo</h1><div><p>Moottoripyörällä maailmalla</p><p id="stats"></p></div></header>
+<div id="map"></div>
+<p id="msg" role="status"></p>
+<div id="gallery"></div>
+</main>
+<dialog id="box">
+<div id="view"></div>
+<nav><button id="prev" aria-label="Edellinen">‹</button><button id="next" aria-label="Seuraava">›</button><span id="cap"></span><button id="close">Sulje</button></nav>
+</dialog>
+<script src="jsvectormap.min.js"></script>
+<script src="world.js"></script>
+<script src="data.js"></script>
+<script>
+const $=s=>document.querySelector(s),el=t=>document.createElement(t);
+const {items,codes}=window.OSMO;
+let list=[],cur=0,map,folder=null;
+const dn=(()=>{try{return new Intl.DisplayNames(['fi'],{type:'region'})}catch{return null}})();
+const country=c=>(dn&&dn.of(c))||c;
+const say=t=>$('#msg').textContent=t;
+
+function media(it,full){
+  if(it.t==='yt'){
+    const e=el(full?'a':'span');e.textContent=full?'Avaa video YouTubessa':'▶ YouTube';
+    if(full&&String(it.url).startsWith('https://')){e.href=it.url;e.target='_blank';e.rel='noopener'}
+    return e;
+  }
+  const blob=a=>a;
+  if(it.t==='vid'&&it.p&&!full){const i=el('img');i.src=blob(it.p);i.alt=label(it);i.loading='lazy';return i}
+  const e=el(it.t==='vid'?'video':'img');
+  e.src=blob(it.a)+(it.t==='vid'&&!full&&!it.p?'#t=2':'');
+  if(it.t==='vid'){e.preload='metadata';e.controls=full;e.muted=!full;e.playsInline=true;if(it.p)e.poster=blob(it.p)}else{e.alt=label(it);e.loading='lazy'}
+  return e;
+}
+const label=it=>it.n?it.trip+' · '+it.n:it.trip;
+const count=(n,one,many)=>n+' '+(n===1?one:many);
+function openFolder(name){
+  folder=name;
+  render();
+  $('#gallery').scrollIntoView({behavior:'smooth',block:'start'});
+}
+function openCountry(c){
+  const want=country(c);
+  const hit=list.find(i=>i.cc===c||i.trip===want||i.trip.startsWith(want+' '));
+  if(hit)openFolder(hit.trip);else say(want+': kansiossa ei ole vielä kuvia.');
+}
+function render(){
+  const groups=new Map();
+  [...items].sort((a,b)=>b.date-a.date).forEach(it=>{if(!groups.has(it.trip))groups.set(it.trip,[]);groups.get(it.trip).push(it)});
+  list=[...groups.values()].flat();
+  const g=$('#gallery');g.textContent=list.length?'':'Kuvia ei ole vielä lisätty.';
+  if(folder&&!groups.has(folder))folder=null;
+  if(folder){
+    const bar=el('div'),back=el('button'),h=el('h2'),d=el('div');
+    bar.className='bar';back.textContent='← Kaikki kansiot';back.onclick=()=>openFolder(null);h.textContent=folder;d.className='grid';
+    groups.get(folder).forEach(it=>{const t=el('button');t.setAttribute('aria-label','Avaa '+label(it));if(it.t!=='img')t.className='v';t.append(media(it));t.onclick=()=>show(list.indexOf(it));d.append(t)});
+    bar.append(back,h);g.append(bar,d);
+  }else if(list.length){
+    const h=el('h2'),d=el('div');h.textContent='Maakansiot';d.className='folders';
+    groups.forEach((arr,trip)=>{
+      const t=el('button'),name=el('b'),info=el('small');
+      const cover=arr.find(i=>i.t==='img')||arr.find(i=>i.p)||arr[0];
+      const pics=arr.filter(i=>i.t==='img').length,vids=arr.length-pics;
+      const years=arr.map(i=>new Date(i.date).getFullYear()),lo=Math.min(...years),hi=Math.max(...years);
+      name.textContent=trip;
+      info.textContent=[lo===hi?lo:lo+'–'+hi,pics?count(pics,'kuva','kuvaa'):'',vids?count(vids,'video','videota'):''].filter(Boolean).join(' · ');
+      t.append(media(cover),name,info);t.onclick=()=>openFolder(trip);d.append(t);
+    });
+    g.append(h,d);
+  }
+  $('#stats').textContent=`Maita ${codes.length}, kuvia ${items.filter(i=>i.t==='img').length}, videoita ${items.filter(i=>i.t!=='img').length}`;
+  if(!map)return;
+  map.removeMarkers();
+  map.addMarkers(list.filter(i=>i.lat!=null).map(it=>({name:it.trip,coords:[it.lat,it.lng],it})));
+  document.querySelectorAll('.jvm-region').forEach(p=>p.classList.toggle('kayty',codes.includes(p.dataset.code)));
+}
+function show(i){
+  if(!list.length)return;
+  cur=(i+list.length)%list.length;const it=list[cur];
+  $('#view').replaceChildren(media(it,true));
+  $('#cap').textContent=label(it)+', '+new Date(it.date).toLocaleDateString('fi-FI');
+  if(!$('#box').open)$('#box').showModal();
+}
+$('#prev').onclick=()=>show(cur-1);
+$('#next').onclick=()=>show(cur+1);
+$('#close').onclick=()=>$('#box').close();
+$('#box').onclose=()=>$('#view').replaceChildren();
+$('#box').onkeydown=e=>{if(e.key==='ArrowLeft')show(cur-1);if(e.key==='ArrowRight')show(cur+1)};
+
+function start(){
+try{
+  map=new jsVectorMap({selector:'#map',map:'world',zoomButtons:true,
+    onMarkerClick:(e,i)=>show(list.indexOf(map._markers[i].config.it)),
+    onMarkerTooltipShow:(e,tip,i)=>{const it=map._markers[i].config.it,box=el('div'),m=media(it);m.width=160;box.append(m);tip.text(box.innerHTML,true)},
+    onRegionTooltipShow:(e,tip,c)=>tip.text(country(c)),
+    onRegionClick:(e,c)=>{if(codes.includes(c))openCountry(c)}});
+  // alkunäkymä Eurooppaan
+  const narrow=$('#map').offsetWidth<600;
+  map.setFocus({coords:[50,narrow?22:24],scale:narrow?4:2.6,animate:false});
+}catch{if(!map)$('#map').textContent='Karttaa ei voitu ladata.'}
+render();
+}
+// kartta alustuu vasta, kun sivu on jäsennetty
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start);else start();
+</script>
+</body>
+</html>
